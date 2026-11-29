@@ -103,6 +103,7 @@ export interface ServerSnapshotInput {
   roomsHealth?: RoomHealthSnapshot;
   activities?: Record<string, number>;
   standbyCount?: number;
+  backgroundCount?: number;
 }
 
 export class ServerMonitor {
@@ -688,6 +689,7 @@ export class ServerMonitor {
         closedTotal: this.connClosedTotal,
         activities: snap.activities ?? {},
         standbyCount: snap.standbyCount ?? 0,
+        backgroundCount: snap.backgroundCount ?? 0,
       },
       rejections: {
         ipLimit: this.rejectedIpLimit,

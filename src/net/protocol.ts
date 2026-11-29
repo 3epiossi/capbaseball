@@ -477,7 +477,7 @@ export function normalizeClientMsg(raw: Record<string, unknown>): Record<string,
     case 'or':
       return { type: 'offer_reply', offerId: raw.id, accept: raw.a === 1 || raw.a === true };
     case 'ac':
-      return { type: 'activity', page: raw.a };
+      return { type: 'activity', page: raw.a, hidden: raw.h === 1 };
     default:
       return raw;
   }

@@ -688,24 +688,25 @@ describe('2025-02 Cap Baseball Rules Engine', () => {
     expect(match.winner).toBe('home');
   });
 
-  it('triggers Mercy Rule (Cold Game) at >=10 run differential from inning 2 onward when enabled', () => {
+  it('triggers Mercy Rule (Cold Game) the moment the run differential reaches 10, in any inning or half', () => {
+    // Top of inning 1: away takes a 10-0 lead mid-play -> game over immediately
     const m = createMatch('quick3', { mercyRule: true });
-    // Inning 1: 10-0 should NOT trigger mercy yet
-    m.away.totalRuns = 10;
-    m.away.runsByInning = [10];
-    for (let o = 0; o < 3; o++) applyBattedOutcome(m, 'OUT');
-    expect(m.half).toBe('bottom');
-    for (let o = 0; o < 3; o++) applyBattedOutcome(m, 'OUT');
-    expect(m.inning).toBe(2);
-    expect(m.isGameOver).toBe(false);
-
-    // End of inning 2 with away leading 10-0 -> Cold Game!
-    for (let o = 0; o < 3; o++) applyBattedOutcome(m, 'OUT');
-    expect(m.half).toBe('bottom');
-    for (let o = 0; o < 3; o++) applyBattedOutcome(m, 'OUT');
+    m.away.totalRuns = 8;
+    m.away.runsByInning = [8];
+    m.bases = [null, null, { id: 'r3' } as never];
+    applyBattedOutcome(m, 'HR');
+    expect(m.away.totalRuns).toBe(10);
     expect(m.isGameOver).toBe(true);
     expect(m.mercyTriggered).toBe(true);
+    expect(m.endReason).toBe('mercy');
     expect(m.winner).toBe('away');
+
+    // 9-run lead is not enough
+    const m9 = createMatch('quick3', { mercyRule: true });
+    m9.away.totalRuns = 9;
+    m9.away.runsByInning = [9];
+    for (let o = 0; o < 3; o++) applyBattedOutcome(m9, 'OUT');
+    expect(m9.isGameOver).toBe(false);
 
     // Bottom of inning 2 walk-off mercy (home goes up by 10 during bottom 2)
     const mWalk = createMatch('quick3', { mercyRule: true });

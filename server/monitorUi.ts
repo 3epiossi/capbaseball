@@ -289,7 +289,7 @@ export const MONITOR_HTML = `<!doctype html>
     <section class="card" style="margin-bottom: 12px;">
       <div class="act-title-bar">
         <h2>玩家所在頁面即時分布</h2>
-        <span id="standby-pill" class="standby-pill">線上候補名單：0 人</span>
+        <span><span id="bg-pill" class="standby-pill">背景分頁：0 人</span> <span id="standby-pill" class="standby-pill">線上候補名單：0 人</span></span>
       </div>
       <div id="activity-grid" class="act-grid muted">載入中...</div>
     </section>
@@ -822,6 +822,8 @@ export const MONITOR_JS = `(() => {
       setText('c-ips', c.uniqueIps + ' / ' + c.maxConnsSingleIp);
       setText('c-churn', c.acceptedTotal + ' / ' + c.closedTotal);
 
+      const bgPill = $('bg-pill');
+      if (bgPill) bgPill.textContent = '背景分頁：' + Number(c.backgroundCount || 0) + ' 人';
       const standbyPill = $('standby-pill');
       if (standbyPill) {
         standbyPill.textContent = '線上候補名單：' + Number(c.standbyCount || 0) + ' 人';

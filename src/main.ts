@@ -796,6 +796,7 @@ let queueElapsedSec = 0;
 let visualInning = 1;
 let visualHalf: 'top' | 'bottom' = 'top';
 let lastReportedActivity: ClientPageActivity | null = null;
+let lastReportedHidden = false;
 
 function syncClientActivity(force = false): void {
   if (!onlineClient.connected) return;
@@ -805,9 +806,11 @@ function syncClientActivity(force = false): void {
     else if (match.mode === 'practice_pitch') act = 'practice_pitch';
     else act = 'cpu_match';
   }
-  if (!force && act === lastReportedActivity) return;
+  const hidden = document.visibilityState === 'hidden';
+  if (!force && act === lastReportedActivity && hidden === lastReportedHidden) return;
   lastReportedActivity = act;
-  onlineClient.reportActivity(act);
+  lastReportedHidden = hidden;
+  onlineClient.reportActivity(act, hidden);
 }
 let serverUpdateAtMs: number | null = null;
 let lastPreUpdateRenderedSec = -999;
@@ -6139,6 +6142,7 @@ onlineClient.onStatus((connected) => {
 });
 
 document.addEventListener('visibilitychange', () => {
+  syncClientActivity();
   if (document.visibilityState === 'visible') {
     resumeAttempt = 0;
     if (onlineClient.connected) {

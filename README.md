@@ -5,7 +5,7 @@
 - **Fork 來源（Upstream）**：https://github.com/koshien2015/cap-flight-sim （感謝原作者開源之 6-DOF 瓶蓋飛翔物理模擬核心）
 - **正式上線網址**：https://3epiossi.com/capbaseball
 - **3D 投球實驗室**：https://3epiossi.com/capbaseball/pitch-lab
-- **目前里程碑**：`v2.8.2`（語意化三段式版本號）
+- **目前里程碑**：`v2.8.3`（語意化三段式版本號）
 - **支援語系**：自動偵測繁體中文（`zh-TW`）、日本語（`ja`）與英文（`en`）
 
 ---
@@ -299,6 +299,9 @@ PORT=8788 HOST=127.0.0.1 npm run server
   - **`pitches.jsonl` 每球新增 `seed`、`u`（彈簧蓄力值 0–1，選填）與 `version`**：[server/index.ts](server/index.ts) 的 `pitch_submit` 解析選填的 `u`，[src/net/protocol.ts](src/net/protocol.ts)、[src/net/client.ts](src/net/client.ts) 與 [src/main.ts](src/main.ts) 一併送出；舊客戶端不送 `u` 照常運作。有了種子與蓄力值，每一球都能離線重跑。
   - **新增 `queue.jsonl`**：記錄 `queue_enter`、`queue_leave`（含原因 `cancel`／`disconnect`／`matched`／`drain` 與等待毫秒數）與 `match_made`，用來分析隨機配對的等待時間（路徑由 `QUEUE_LOG` 指定，預設與逐球紀錄同資料夾，保留上限 50,000 筆或 5 MB）；[deploy/capbaseball.service](deploy/capbaseball.service) 補上 `QUEUE_LOG`。
   - 測試新增第 39、40 項，全部 **63/63** 通過。
+- **v2.8.3 扣倒制改為差 10 分即時結束與監控頁背景分頁人數（2026-11-29）**：
+  - **扣倒制不再限定第 2 局起、也不等半局結束**：[src/rules/match.ts](src/rules/match.ts) 的 `checkWalkOff` 在每一球結算後檢查，不分局數與上下半，任一方領先達 `MERCY_RUN_DIFF`（10 分）當下立即結束並標記 `endReason = 'mercy'`；半局轉換處的檢查同步移除 `inning >= 2` 條件。好友房仍可關閉。[src/i18n/index.ts](src/i18n/index.ts) 與 [src/rules/README.md](src/rules/README.md) 文字同步更新，[tests/rules.test.ts](tests/rules.test.ts) 改為驗證第 1 局上半即時扣倒與 9 分差不觸發。
+  - **監控頁新增「背景分頁」人數**：客戶端的活動回報（`ac`）多帶 `h`（分頁是否隱藏），[src/main.ts](src/main.ts) 在 `visibilitychange` 時立即回報；[server/index.ts](server/index.ts) 記錄每條連線的 `hidden` 並於統計輸出 `backgroundCount`，[server/monitorUi.ts](server/monitorUi.ts) 在「線上候補名單」旁顯示。原因是伺服器的 WebSocket 協定層 ping 在分頁凍結時仍會由瀏覽器自動回 pong，背景分頁會一直被算成線上；舊版客戶端不帶 `h`，視為前景。
 - **v2.8.2 打者換手時序、界外守備邊界、斷線原因記錄與紀錄檔寫入量修正（2026-11-27）**：
   - **左右打者換手等結果動畫結束**：[src/main.ts](src/main.ts) 的 `isActivePlayMotion()` 原本不含 `result` 階段，線上對戰時結果一到就會在動畫中換成下一位打者的慣用手；現在 `result`、捕手回傳、停球撿拾與接殺鏡頭停留期間都視為動畫進行中，換手與半局、局數顯示都等回到 `idle` 的下一打席才更新。
   - **暴投／捕逸不死三振拉遠時打者不再消失**：移除鏡頭拉遠期間將打者淡出為透明的處理（[src/main.ts](src/main.ts)、[src/fieldLab.ts](src/fieldLab.ts)），打者全程保留在畫面上。

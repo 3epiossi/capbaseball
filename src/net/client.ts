@@ -799,7 +799,7 @@ export class OnlineClient {
     this.sendRaw({ t: 'or', id: offerId, a: accept ? 1 : 0 });
   }
 
-  reportActivity(page: ClientPageActivity): void {
-    this.sendRaw({ t: 'ac', a: page });
+  reportActivity(page: ClientPageActivity, hidden = false): void {
+    this.sendRaw({ t: 'ac', a: page, h: hidden ? 1 : 0 });
   }
 }

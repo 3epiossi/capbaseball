@@ -119,6 +119,8 @@ interface ClientMeta {
   standbyMode: OnlineMode | null;
   standbyPriority: boolean;
   pageActivity: 'title' | 'cpu_match' | 'practice_bat' | 'practice_pitch' | 'pitch_lab';
+  /** Tab hidden (background/locked): socket may still answer pings, so this is not a live player. */
+  hidden: boolean;
   lastPingSentAt: number;
   lastPongAt: number;
   lastEmoteAt: number;
@@ -738,7 +740,9 @@ export function startServer(
       title: 0,
     };
     let standbyCount = 0;
+    let backgroundCount = 0;
     for (const c of clients.values()) {
+      if (c.hidden) backgroundCount += 1;
       if (c.standbyMode || offeredStandbyIds.has(c.id)) {
         standbyCount += 1;
       }
@@ -780,6 +784,7 @@ export function startServer(
       physicsWorkerCount: physicsPool.workerCount,
       activities,
       standbyCount,
+      backgroundCount,
       roomsHealth: {
         startedRooms,
         waitingRooms,
@@ -2451,6 +2456,7 @@ export function startServer(
       standbyMode: null,
       standbyPriority: false,
       pageActivity: 'title',
+      hidden: false,
       lastPingSentAt: nowOnConnect,
       lastPongAt: nowOnConnect,
       lastEmoteAt: 0,
@@ -2617,6 +2623,7 @@ export function startServer(
           if (VALID_PAGE_ACTIVITIES.has(page)) {
             client.pageActivity = page as ClientMeta['pageActivity'];
           }
+          client.hidden = msg.hidden === true;
           break;
         }
 

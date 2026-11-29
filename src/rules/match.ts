@@ -360,26 +360,27 @@ function advanceAllRunnersOneBase(state: MatchState): number {
 
 export const MERCY_RUN_DIFF = 10;
 
+/** Ends the game the moment either side leads by MERCY_RUN_DIFF (any inning, either half). */
 function checkWalkOff(state: MatchState): boolean {
-  if (state.mode === 'practice_bat' || state.mode === 'practice_pitch' || state.half !== 'bottom') {
+  if (state.mode === 'practice_bat' || state.mode === 'practice_pitch') {
     return false;
   }
-  if (state.inning >= state.regulationInnings && state.home.totalRuns > state.away.totalRuns) {
+  if (
+    state.half === 'bottom' &&
+    state.inning >= state.regulationInnings &&
+    state.home.totalRuns > state.away.totalRuns
+  ) {
     state.isGameOver = true;
     state.winner = 'home';
     state.endReason = 'normal';
     return true;
   }
-  if (
-    state.mercyRule !== false &&
-    state.inning >= 2 &&
-    state.home.totalRuns - state.away.totalRuns >= MERCY_RUN_DIFF
-  ) {
+  if (state.mercyRule !== false && Math.abs(state.home.totalRuns - state.away.totalRuns) >= MERCY_RUN_DIFF) {
     state.isGameOver = true;
-    state.winner = 'home';
+    state.winner = state.home.totalRuns > state.away.totalRuns ? 'home' : 'away';
     state.mercyTriggered = true;
     state.endReason = 'mercy';
-    state.lastEvent = `Cold game! ${state.home.name} wins ${state.home.totalRuns}-${state.away.totalRuns}`;
+    state.lastEvent = `Cold game! ${state.home.name} ${state.home.totalRuns}-${state.away.totalRuns} ${state.away.name}`;
     return true;
   }
   return false;
@@ -410,11 +411,10 @@ function transitionHalfInning(state: MatchState): void {
     }
     if (
       state.mercyRule !== false &&
-      state.inning >= 2 &&
-      state.home.totalRuns - state.away.totalRuns >= MERCY_RUN_DIFF
+      Math.abs(state.home.totalRuns - state.away.totalRuns) >= MERCY_RUN_DIFF
     ) {
       state.isGameOver = true;
-      state.winner = 'home';
+      state.winner = state.home.totalRuns > state.away.totalRuns ? 'home' : 'away';
       state.mercyTriggered = true;
       state.endReason = 'mercy';
       state.lastEvent = `Cold game! ${state.home.name} wins ${state.home.totalRuns}-${state.away.totalRuns}`;
@@ -431,7 +431,6 @@ function transitionHalfInning(state: MatchState): void {
     }
     if (
       state.mercyRule !== false &&
-      state.inning >= 2 &&
       Math.abs(state.away.totalRuns - state.home.totalRuns) >= MERCY_RUN_DIFF
     ) {
       state.isGameOver = true;
