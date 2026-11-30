@@ -33,10 +33,11 @@ fi
 
 npm test
 npm run build
+npm run build:ops
 BUILD=$(node -p 'require("./dist/version.json").build')
 DIR=capbaseball/releases/$BUILD
 ssh "$HOST" "mkdir -p $DIR capbaseball/data"
-rsync -a --delete dist dist-server deploy package.json package-lock.json "$HOST:$DIR/"
+rsync -a --delete dist dist-ops dist-server deploy package.json package-lock.json "$HOST:$DIR/"
 
 ssh "$HOST" 'bash -s' -- "$BUILD" "$MODE" <<'R'
 set -euo pipefail

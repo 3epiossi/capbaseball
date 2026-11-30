@@ -11,9 +11,6 @@
 | 檔案 | 職責 |
 |---|---|
 | [index.html](file:///Users/chang/Documents/raspberry%20pi/capbaseball/index.html) | 定義雙層 Canvas（`#pixel-canvas`、`#overlay-canvas`）、頂部 HUD（`.hud-top-region`）、漢堡選單、右下角 Messenger 對話球（`#chat-hub`）、全螢幕轉場層（`#v2-transition-layer`）、`#update-banner` 與原生 `<dialog>` 視窗。 |
-| [pitch-lab.html](file:///Users/chang/Documents/raspberry%20pi/capbaseball/pitch-lab.html) | 獨立 3D 投球實驗室入口頁面（對應 `/capbaseball/pitch-lab`），提供全視窗 3D 軌道鏡頭檢視與投手參數調校介面。 |
-| [pitchLab.ts](file:///Users/chang/Documents/raspberry%20pi/capbaseball/src/pitchLab.ts) | 驅動 3D 投球實驗室的自由旋轉／縮放／平移視角、旋轉 3D 瓶蓋、氣動力向量箭頭、鎖定唯讀空氣常數與一鍵複製 JSON 匯出。 |
-| [pitchLab.css](file:///Users/chang/Documents/raspberry%20pi/capbaseball/src/pitchLab.css) | 3D 投球實驗室深色儀表板樣式與左右摺疊控制欄排版。 |
 | [main.ts](file:///Users/chang/Documents/raspberry%20pi/capbaseball/src/main.ts) | 管理遊戲狀態機、循序呈現佇列（`PresentationQueue`）、光譜整合彈簧投球、下方游標觸控打擊、線上揮棒時序佇列同步、投球時鐘、行動版自動更新輪詢與零 `innerHTML` 安全 DOM 更新。 |
 | [styles.css](file:///Users/chang/Documents/raspberry%20pi/capbaseball/src/styles.css) | 實作 16-bit 像素播報風格樣式、精簡放大 BSO 燈號計分板、單列右上狀態列、右下角 Messenger 對話球與 `@container` 響應式規則。 |
 | [i18n/index.ts](file:///Users/chang/Documents/raspberry%20pi/capbaseball/src/i18n/index.ts) | 依瀏覽器語系自動切換繁體中文（`zh-TW`）、日文（`ja`）與英文（`en`），並保留國際通用棒球紀錄字母（`R`、`H`、`K`、`ꓘ`、`1B`、`2B`、`3B`、`AB`、`HR`、`BB`、`IBB`、`P`、`O`、`ABS`）。 |
@@ -57,7 +54,7 @@
 ### 5. 零 `innerHTML` XSS 防護與跨裝置安全區框景
 
 - **安全 DOM 建構**：戰績結算視窗（`showGameOverModal`）、即時觀戰列表（`renderWatchRooms`）與大廳狀態文字一律使用 `replaceChildren()`、`document.createElement()` 與 `textContent` 寫入內容，完全不使用 `innerHTML`，阻斷任何來自玩家暱稱或伺服器字串的 XSS 注入。
-- **漸進式模式選擇與場上實驗室**：大廳維持 4 顆主按鈕，點擊「線上對戰」彈出 `#online-mode-dialog` 選擇 `3局制`／`1局制`，點擊「好友對戰」按下「建立房間」才展開 `#friend-create-options`；另提供 `field-lab.html`（`src/fieldLab.ts`）離線預覽高飛接殺、滾地擋球、暴投越線與打擊動作。
+- **漸進式模式選擇**：大廳維持 4 顆主按鈕，點擊「線上對戰」彈出 `#online-mode-dialog` 選擇 `3局制`／`1局制`，點擊「好友對戰」按下「建立房間」才展開 `#friend-create-options`。
 - **跨瀏覽器／裝置佈局**：`styles.css` 以 `100dvw`／`100dvh` 搭配 `env(safe-area-inset-*)` 適配 iOS 劉海與動態網址列，觸控裝置下為主要按鈕套用至少 `44px` 點擊高度；透過 `.game-viewport` 的 `@container (max-width: 780px)` / `(max-width: 420px)` 與橫向短螢幕規則（`max-height: 500px`），結合 `updateSafeCameraFraming()` 動態調整鏡頭垂直投影中心，確保手機直／橫向時好球帶完整落在頂部 HUD 與底部投手面板之間。
 
 ---

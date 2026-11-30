@@ -22,7 +22,7 @@ const versionPlugin: Plugin = {
   },
   closeBundle() {
     const allFiles = (readdirSync('dist', { recursive: true }) as string[]).map((f) => f.replace(/\\/g, '/'));
-    const precacheSet = new Set<string>(['./', './index.html', './pitch-lab.html', './field-lab.html']);
+    const precacheSet = new Set<string>(['./', './index.html']);
     for (const f of allFiles) {
       const p = `dist/${f}`;
       if (f.endsWith('.gz') || f === 'sw.js' || !statSync(p).isFile()) continue;
@@ -61,16 +61,7 @@ self.addEventListener('activate', (event) => {
 });
 
 function isLiveApiPath(pathname) {
-  return (
-    pathname.endsWith('/ws') ||
-    pathname.endsWith('/health') ||
-    pathname.endsWith('/metrics') ||
-    pathname.endsWith('/monitor') ||
-    pathname.endsWith('/monitor.js') ||
-    pathname.endsWith('/analytics') ||
-    pathname.endsWith('/analytics.js') ||
-    pathname.endsWith('/analytics.json')
-  );
+  return pathname.endsWith('/ws') || pathname.endsWith('/health');
 }
 
 async function fetchWithTimeout(request, timeoutMs) {
@@ -112,9 +103,7 @@ self.addEventListener('fetch', (event) => {
   const isNav =
     req.mode === 'navigate' ||
     url.pathname.endsWith('/') ||
-    url.pathname.endsWith('/index.html') ||
-    url.pathname.endsWith('/pitch-lab') ||
-    url.pathname.endsWith('/pitch-lab.html');
+    url.pathname.endsWith('/index.html');
 
   if (isNav) {
     // Network-First with 3s timeout & 5xx Cloudflare fallback:
@@ -135,10 +124,7 @@ self.addEventListener('fetch', (event) => {
         }
         const exact = await cache.match(req, { ignoreSearch: true });
         if (exact) return exact;
-        const isPitchLab = url.pathname.includes('pitch-lab');
-        const fallback = await cache.match(isPitchLab ? './pitch-lab.html' : './index.html', {
-          ignoreSearch: true,
-        });
+        const fallback = await cache.match('./index.html', { ignoreSearch: true });
         return fallback || (await cache.match('./', { ignoreSearch: true })) || Response.error();
       })()
     );
@@ -180,19 +166,25 @@ self.addEventListener('fetch', (event) => {
   },
 };
 
+const isOpsBuild = process.env.CAP_OPS_BUILD === '1';
+
 export default defineConfig({
   base: './',
-  plugins: [versionPlugin],
+  plugins: isOpsBuild ? [] : [versionPlugin],
   define: {
     __BUILD__: JSON.stringify(BUILD),
   },
   build: {
+    outDir: isOpsBuild ? 'dist-ops' : 'dist',
     rollupOptions: {
-      input: {
-        main: resolve(rootDir, 'index.html'),
-        pitchLab: resolve(rootDir, 'pitch-lab.html'),
-        fieldLab: resolve(rootDir, 'field-lab.html'),
-      },
+      input: isOpsBuild
+        ? {
+            pitchLab: resolve(rootDir, 'pitch-lab.html'),
+            fieldLab: resolve(rootDir, 'field-lab.html'),
+          }
+        : {
+            main: resolve(rootDir, 'index.html'),
+          },
     },
   },
   server: {

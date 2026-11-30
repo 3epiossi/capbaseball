@@ -799,11 +799,13 @@ describe('Online Multiplayer Server Integration', () => {
       metricsLogPath: path.join(tmpDir, 'metrics.jsonl'),
       maxConnPerIp: 2,
       getLoadOverride: () => forcedLoad,
+      opsPort: 0,
+      opsHost: '127.0.0.1',
     });
     const fetchMetrics = () =>
       new Promise<{ status: number; body: string }>((resolve, reject) => {
         http
-          .get(`http://127.0.0.1:${monSrv.port}/capbaseball/metrics`, (res) => {
+          .get(`http://127.0.0.1:${monSrv.opsPort}/capbaseball/metrics`, (res) => {
             let body = '';
             res.setEncoding('utf8');
             res.on('data', (c) => (body += c));
@@ -864,14 +866,16 @@ describe('Online Multiplayer Server Integration', () => {
     }
   });
 
-  it('17. /monitor UI obeys CSP (external monitor.js) and respects monitorToken', async () => {
+  it('17. Public server returns 404 for ops/lab paths while private opsPort serves /monitor with CSP and monitorToken', async () => {
     const authSrv = await startServer(0, {
       monitorToken: 'secret-mon-42',
+      opsPort: 0,
+      opsHost: '127.0.0.1',
     });
-    const reqHttp = (p: string) =>
+    const reqHttp = (targetPort: number, p: string) =>
       new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
         http
-          .get(`http://127.0.0.1:${authSrv.port}${p}`, (res) => {
+          .get(`http://127.0.0.1:${targetPort}${p}`, (res) => {
             let body = '';
             res.setEncoding('utf8');
             res.on('data', (c) => (body += c));
@@ -881,7 +885,14 @@ describe('Online Multiplayer Server Integration', () => {
       });
 
     try {
-      const htmlRes = await reqHttp('/capbaseball/monitor');
+      // Public server must return 404 for all ops/lab paths
+      for (const p of ['/capbaseball/monitor', '/capbaseball/analytics', '/capbaseball/metrics', '/capbaseball/analytics.json', '/capbaseball/pitch-lab', '/capbaseball/field-lab', '/field-lab']) {
+        const pubRes = await reqHttp(authSrv.port, p);
+        expect(pubRes.status).toBe(404);
+      }
+
+      const opsPort = authSrv.opsPort!;
+      const htmlRes = await reqHttp(opsPort, '/capbaseball/monitor');
       expect(htmlRes.status).toBe(200);
       expect(htmlRes.headers['content-type']).toContain('text/html');
       expect(htmlRes.headers['content-security-policy']).toContain("script-src 'self'");
@@ -889,20 +900,20 @@ describe('Online Multiplayer Server Integration', () => {
       expect(htmlRes.body).toMatch(/src="\.\/monitor\.js\?v=[^"]+"/);
       expect(htmlRes.body).not.toMatch(/<script(?![^>]*src=)/i);
 
-      const jsRes = await reqHttp('/capbaseball/monitor.js?v=test');
+      const jsRes = await reqHttp(opsPort, '/capbaseball/monitor.js?v=test');
       expect(jsRes.status).toBe(200);
       expect(jsRes.headers['content-type']).toContain('javascript');
       expect(jsRes.headers['cache-control']).toContain('no-store');
       expect(jsRes.body).toContain('./metrics');
 
-      const slashRes = await reqHttp('/capbaseball/monitor/');
+      const slashRes = await reqHttp(opsPort, '/capbaseball/monitor/');
       expect(slashRes.status).toBe(301);
       expect(slashRes.headers.location).toBe('/capbaseball/monitor');
 
-      const unauth = await reqHttp('/capbaseball/metrics');
+      const unauth = await reqHttp(opsPort, '/capbaseball/metrics');
       expect(unauth.status).toBe(401);
 
-      const authed = await reqHttp('/capbaseball/metrics?token=secret-mon-42');
+      const authed = await reqHttp(opsPort, '/capbaseball/metrics?token=secret-mon-42');
       expect(authed.status).toBe(200);
       expect(JSON.parse(authed.body).ok).toBe(true);
     } finally {
@@ -919,11 +930,11 @@ describe('Online Multiplayer Server Integration', () => {
     fs.writeFileSync(path.join(distDir, 'assets', 'app.js'), jsBundle);
     fs.writeFileSync(path.join(distDir, 'assets', 'app.js.gz'), zlib.gzipSync(jsBundle));
 
-    const cacheSrv = await startServer(0, { staticDir: distDir });
-    const reqRaw = (p: string, headers: Record<string, string> = {}) =>
+    const cacheSrv = await startServer(0, { staticDir: distDir, opsPort: 0, opsHost: '127.0.0.1' });
+    const reqRaw = (p: string, headers: Record<string, string> = {}, targetPort = cacheSrv.port) =>
       new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
         http
-          .get(`http://127.0.0.1:${cacheSrv.port}${p}`, { headers }, (res) => {
+          .get(`http://127.0.0.1:${targetPort}${p}`, { headers }, (res) => {
             const chunks: Buffer[] = [];
             res.on('data', (c: Buffer) => chunks.push(c));
             res.on('end', () =>
@@ -949,7 +960,7 @@ describe('Online Multiplayer Server Integration', () => {
       expect(rGz.headers['cache-control']).toContain('immutable');
       expect(zlib.gunzipSync(rGz.body).toString('utf8')).toBe(jsBundle);
 
-      const metricsRes = await reqRaw('/capbaseball/metrics');
+      const metricsRes = await reqRaw('/capbaseball/metrics', {}, cacheSrv.opsPort);
       const report = JSON.parse(metricsRes.body.toString('utf8'));
       expect(report.traffic.staticCache.files).toBe(2);
       expect(report.traffic.staticCache.hits).toBe(2);
@@ -987,6 +998,8 @@ describe('Online Multiplayer Server Integration', () => {
       swingTimeoutPaddingMs: 30,
       graceMs: 1000,
       randomizeFriendSides: false,
+      opsPort: 0,
+      opsHost: '127.0.0.1',
     });
     const host = await connectClient(anomSrv.port, 'AnomHost');
     const guest = await connectClient(anomSrv.port, 'AnomGuest');
@@ -994,7 +1007,7 @@ describe('Online Multiplayer Server Integration', () => {
     const getMetrics = () =>
       new Promise<Record<string, unknown>>((resolve, reject) => {
         http
-          .get(`http://127.0.0.1:${anomSrv.port}/capbaseball/metrics`, (res) => {
+          .get(`http://127.0.0.1:${anomSrv.opsPort}/capbaseball/metrics`, (res) => {
             let body = '';
             res.setEncoding('utf8');
             res.on('data', (c) => (body += c));
@@ -1433,7 +1446,7 @@ describe('Online Multiplayer Server Integration', () => {
   });
 
   it('29. /metrics connections.activities breaks down all connected player pages accurately with zero PII', async () => {
-    const actSrv = await startServer(0, { pitchClockScale: 0, maxConnPerIp: 20 });
+    const actSrv = await startServer(0, { pitchClockScale: 0, maxConnPerIp: 20, opsPort: 0, opsHost: '127.0.0.1' });
     const cTitle = await connectClient(actSrv.port, 'ActTitle');
     const cCpu = await connectClient(actSrv.port, 'ActCpu');
     const cBat = await connectClient(actSrv.port, 'ActBat');
@@ -1446,7 +1459,7 @@ describe('Online Multiplayer Server Integration', () => {
     const fetchMetrics = () =>
       new Promise<{ status: number; body: string }>((resolve, reject) => {
         http
-          .get(`http://127.0.0.1:${actSrv.port}/capbaseball/metrics`, (res) => {
+          .get(`http://127.0.0.1:${actSrv.opsPort}/capbaseball/metrics`, (res) => {
             let body = '';
             res.setEncoding('utf8');
             res.on('data', (c) => (body += c));
@@ -1643,6 +1656,8 @@ describe('Online Multiplayer Server Integration', () => {
       matchLogPath,
       pitchLogPath,
       randomizeFriendSides: false,
+      opsPort: 0,
+      opsHost: '127.0.0.1',
     });
     const host = await connectClient(anSrv.port, 'HostAn');
     const guest = await connectClient(anSrv.port, 'GuestAn');
@@ -1719,11 +1734,11 @@ describe('Online Multiplayer Server Integration', () => {
       expect(matchLines[0].awayName).toBe('GuestAn');
       expect(matchLines[0].homeName).toBe('HostAn');
 
-      // Verify /analytics HTML, external JS, and /analytics.json fixed-window tail report
-      const fetchPath = (p: string) =>
+      // Verify /analytics HTML, external JS, and /analytics.json on private opsPort (public returns 404)
+      const fetchPath = (targetPort: number, p: string) =>
         new Promise<{ status: number; body: string }>((resolve, reject) => {
           http
-            .get(`http://127.0.0.1:${anSrv.port}${p}`, (res) => {
+            .get(`http://127.0.0.1:${targetPort}${p}`, (res) => {
               let body = '';
               res.setEncoding('utf8');
               res.on('data', (c) => (body += c));
@@ -1732,17 +1747,21 @@ describe('Online Multiplayer Server Integration', () => {
             .on('error', reject);
         });
 
-      const htmlRes = await fetchPath('/capbaseball/analytics');
+      expect((await fetchPath(anSrv.port, '/capbaseball/analytics')).status).toBe(404);
+      expect((await fetchPath(anSrv.port, '/capbaseball/analytics.json')).status).toBe(404);
+
+      const opsPort = anSrv.opsPort!;
+      const htmlRes = await fetchPath(opsPort, '/capbaseball/analytics');
       expect(htmlRes.status).toBe(200);
       expect(htmlRes.body).toContain('伺服器監控與數據中心');
       expect(htmlRes.body).toContain('data-tab="overview"');
       expect(htmlRes.body).toContain('./monitor.js');
 
-      const jsRes = await fetchPath('/capbaseball/analytics.js');
+      const jsRes = await fetchPath(opsPort, '/capbaseball/analytics.js');
       expect(jsRes.status).toBe(200);
       expect(jsRes.body).toContain('./analytics.json');
 
-      const jsonRes = await fetchPath('/capbaseball/analytics.json');
+      const jsonRes = await fetchPath(opsPort, '/capbaseball/analytics.json');
       expect(jsonRes.status).toBe(200);
       const report = JSON.parse(jsonRes.body);
       expect(report.window.maxMatches).toBe(100);
@@ -1947,6 +1966,8 @@ describe('Online Multiplayer Server Integration', () => {
       offerTimeoutMs: 1200,
       matchLogPath: path.join(tmpDir, 'm.jsonl'),
       pitchLogPath: path.join(tmpDir, 'p.jsonl'),
+      opsPort: 0,
+      opsHost: '127.0.0.1',
     });
     const s1 = await connectClient(srv.port, 'AceOne');
     const s2 = await connectClient(srv.port, 'BeeTwo');
@@ -1989,11 +2010,11 @@ describe('Online Multiplayer Server Integration', () => {
       expect(lateReply.reason).toBe('taken');
 
       // Verify /metrics standbyCount dropped: s1 matched (0), s3 declined (0), s2 kept in priority standby (1)
-      const metricsRes = await fetch(`http://127.0.0.1:${srv.port}/capbaseball/metrics`).then((r) => r.json() as Promise<Record<string, any>>);
+      const metricsRes = await fetch(`http://127.0.0.1:${srv.opsPort}/capbaseball/metrics`).then((r) => r.json() as Promise<Record<string, any>>);
       expect(metricsRes.connections.standbyCount).toBe(1);
 
       // Verify /analytics.json already shows this active LIVE match while in progress
-      const analyticsRes = await fetch(`http://127.0.0.1:${srv.port}/capbaseball/analytics.json`).then((r) => r.json() as Promise<Record<string, any>>);
+      const analyticsRes = await fetch(`http://127.0.0.1:${srv.opsPort}/capbaseball/analytics.json`).then((r) => r.json() as Promise<Record<string, any>>);
       expect(analyticsRes.matchesSummary.activeLive).toBe(1);
       expect(analyticsRes.liveMatches[0].code).toBe(ms1.code);
       expect(analyticsRes.liveMatches[0].status).toBe('live');
@@ -2020,7 +2041,7 @@ describe('Online Multiplayer Server Integration', () => {
       s2.send({ type: 'offer_reply', offerId: oCancel.offerId, accept: true });
       const lateCancelReply = await s2.nextMsg((m) => m.type === 'offer_cancelled', 1000);
       expect(lateCancelReply.reason).toBe('waiter_cancelled');
-      const mAfterCancel = await fetch(`http://127.0.0.1:${srv.port}/capbaseball/metrics`).then((r) => r.json() as Promise<Record<string, any>>);
+      const mAfterCancel = await fetch(`http://127.0.0.1:${srv.opsPort}/capbaseball/metrics`).then((r) => r.json() as Promise<Record<string, any>>);
       expect(mAfterCancel.connections.standbyCount).toBe(1);
       await waiter2.close();
     } finally {
@@ -2141,6 +2162,8 @@ describe('Online Multiplayer Server Integration', () => {
       randomizeFriendSides: false,
       pitchClockScale: 0,
       absWindowMs: 0,
+      opsPort: 0,
+      opsHost: '127.0.0.1',
     });
     const host = await connectClient(srv.port, 'DeskHost');
     const guest = await connectClient(srv.port, 'MobGuest');
@@ -2207,7 +2230,7 @@ describe('Online Multiplayer Server Integration', () => {
       ]);
       await new Promise((r) => setTimeout(r, 80));
 
-      const report = await fetch(`http://127.0.0.1:${srv.port}/capbaseball/analytics.json`).then(
+      const report = await fetch(`http://127.0.0.1:${srv.opsPort}/capbaseball/analytics.json`).then(
         (r) => r.json() as Promise<Record<string, any>>,
       );
 

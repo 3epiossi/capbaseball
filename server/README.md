@@ -2,7 +2,7 @@
 
 ## 模組總覽
 
-`server` 目錄包含三個核心檔案，實作結合記憶體靜態快取、`/health`、`/metrics` JSON 遙測、`/monitor` 即時 SVG 監控面板與 WebSocket 即時多人對戰的權威伺服器。伺服器在後端重跑與前端完全一致的 6-DOF 投打物理與 2025-02 規則狀態機，並內建放寬後的過載保護、HTTP／WS 安全強化與無中斷優雅停機機制。
+`server` 目錄實作結合記憶體靜態快取、`/health` 健康檢查與 WebSocket 即時多人對戰的權威伺服器。伺服器在後端重跑與前端完全一致的 6-DOF 投打物理與 2025-02 規則狀態機，並內建放寬後的過載保護、HTTP／WS 安全強化與無中斷優雅停機機制。
 
 ---
 
@@ -13,8 +13,6 @@
 | [index.ts](file:///Users/chang/Documents/raspberry%20pi/capbaseball/server/index.ts) | 啟動 HTTP 與 WebSocket 伺服器，負責記憶體靜態快取（含 ETag 304／`.gz`）、房間配對、權威投打結算、ABS 挑戰同步、觀戰廣播、過載卸載閘門、安全防護與非同步對局紀錄寫入（`matches.jsonl`）。 |
 | [physicsPool.ts](file:///Users/chang/Documents/raspberry%20pi/capbaseball/server/physicsPool.ts) | 多核心 `worker_threads` 物理求解池（4 核心 Pi 上預設啟用 3 條 Worker），將 `solvePitchTrajectory` 與 `evaluateSwingResolution` 移出主事件迴圈（測試無打包檔時自動退回 inline）。 |
 | [physicsWorker.ts](file:///Users/chang/Documents/raspberry%20pi/capbaseball/server/physicsWorker.ts) | 獨立建置為 `dist-server/physics-worker.mjs` 的背景執行緒物理計算端點，僅回傳精簡座標與判決結果。 |
-| [monitor.ts](file:///Users/chang/Documents/raspberry%20pi/capbaseball/server/monitor.ts) | `ServerMonitor` 監測核心：累計 HTTP／WS 封包速率與頻寬、前 10 大訊息類型、角色拆解、拒收與異常計數、物理運算耗時、事件迴圈延遲／CPU%、Raspberry Pi OS 溫度／降頻旗標（60 秒週期），以及 10 分鐘環狀歷史與告警引擎。 |
-| [monitorUi.ts](file:///Users/chang/Documents/raspberry%20pi/capbaseball/server/monitorUi.ts) | `/monitor` 單頁儀表板 HTML 與 CSP 相容的外部腳本 `/monitor.js`，每 2 秒輪詢 `./metrics` 繪製 SVG 折線圖、吞吐表與異常列表（零 PII）。 |
 
 ---
 
@@ -38,13 +36,10 @@
   - **問題**：初版線上 20 秒選單倒數只在前端運作，伺服器與對手毫不知情，導致一方開選單時對手的計時鐘照常倒數、甚至可趁對手在看設定時直接偷投或觸發超時壞球；此外對手斷線期間前端時鐘未停、投手開精簡轉場時能搶在對手 2.2 秒 ABS 決策結束前出手，且固定 `3000`／`4200` ms 緩衝短於完整轉場演出總時長。
   - **解法**：新增雙向 `menu_pause`／`pause_state`（精簡 v2 短鍵 `mp`），任一方開啟選單／規則／設定時，伺服器以 `pausePitchClock` 精確凍結剩餘毫秒數並廣播 `pause_state`，同時在 `pitch_submit`／`ibb` 鎖定雙方操作，並由伺服器執行權威 20 秒上限（`menuPauseMs`）逾時自動續算；斷線期間同步凍結時鐘與操作；新增 `absWindowUntil`（`2200` ms）阻擋 ABS 視窗內偷投；`finalizeNoContact` 與 `finalizeSwing` 依當球事件（ABS、三振、換局、飛球時長、全壘打）動態計算 `postCallBufferMs`。
 
-### 2. 雙路徑服務、記憶體快取與流量監控端點
+### 2. 雙路徑服務與記憶體快取
 
-- **根目錄與子路徑相容**：HTTP 伺服器同時支援 `/` 與 `/capbaseball/`；收到無結尾斜線的 `/capbaseball` GET／HEAD 請求時，自動回傳 `301` 導向 `/capbaseball/`；`/monitor/` 與 `/pitch-lab/` 亦各自 `301` 導向對應乾淨路徑（`/capbaseball/monitor` 與 `/capbaseball/pitch-lab`，後者直接回傳記憶體快取中的 `pitch-lab.html`）。
-- **記憶體靜態快取（Zero Disk I/O）**：伺服器啟動時將 `dist/` 與預壓縮 `.gz` 一次載入 `staticCache` `Map` 並計算 SHA-1 `ETag`；靜態資源全面從 RAM 回應並支援 `If-None-Match` → `304 Not Modified`，免除高併發下每請求多次同步 `fs.statSync` 與開檔串流的磁碟瓶頸；其中 `/sw.js`、`/version.json`、`/index.html`、`/pitch-lab.html` 與 `/manifest.webmanifest` 採 `Cache-Control: no-store, no-cache, must-revalidate` 防止 Cloudflare 邊緣快取舊版 Service Worker。
-- **即時監控端點（`/monitor` 與 `/metrics`）**：
-  - `GET /capbaseball/monitor`（與 `/capbaseball/monitor.js`）：免登入外部 JS 儀表板（完全相容 `script-src 'self'` CSP，採 `Cache-Control: no-store` 與 `monitor.js?v=<build>` 破快取避免 Cloudflare 覆寫 4 小時快取），即時顯示 **10 種玩家所在真實頁面分布**（`online_live`、`online_friend`、`online_queue`、`friend_wait`、`spectating`、`cpu_match`、`practice_bat`、`practice_pitch`、`pitch_lab`、`title`，加總恆等於 `activeClients`，含 `/pitch-lab` 輕量連線回報與嚴格白名單驗證）與獨立的 **`線上候補名單` 人數徽章（`connections.standbyCount`）**、每秒 HTTP/WS 吞吐與封包類型、拒收計數、**對戰異常與同步健康指標**（卡死未活動 >45 秒房間數、投球時鐘違規、揮棒逾時未回傳、錯序／過期封包、超界輸入裁切、物理 `NaN` 檢查、斷線重連成功率、高局數／大比分房）與 Raspberry Pi CPU 溫度／降頻（`vcgencmd get_throttled`）。
-  - `GET /capbaseball/metrics`：完整 JSON 遙測輸出（含 `connections.activities` 10 桶真實頁面統計與 `connections.standbyCount`，不含玩家暱稱、房號或完整 IP 等 PII）。若設定環境變數 `MONITOR_TOKEN`，需透過 `?token=`、`x-monitor-token` 或 `Authorization: Bearer` 驗證；另可設定 `METRICS_LOG` 每 60 秒寫入一筆歷史摘要至 JSONL。
+- **根目錄與子路徑相容**：HTTP 伺服器同時支援 `/` 與 `/capbaseball/`；收到無結尾斜線的 `/capbaseball` GET／HEAD 請求時，自動回傳 `301` 導向 `/capbaseball/`。
+- **記憶體靜態快取（Zero Disk I/O）**：伺服器啟動時將 `dist/` 與預壓縮 `.gz` 一次載入 `staticCache` `Map` 並計算 SHA-1 `ETag`；靜態資源全面從 RAM 回應並支援 `If-None-Match` → `304 Not Modified`，免除高併發下每請求多次同步 `fs.statSync` 與開檔串流的磁碟瓶頸；其中 `/sw.js`、`/version.json`、`/index.html` 與 `/manifest.webmanifest` 採 `Cache-Control: no-store, no-cache, must-revalidate` 防止 Cloudflare 邊緣快取舊版 Service Worker。
 - **生產環境綁定**：透過 `process.env.HOST` 控制監聽位址（未設定時預設 `0.0.0.0`），生產環境建議搭配 `HOST=127.0.0.1` 僅對本機反向代理（如 Cloudflare Tunnel）開放。
 
 ### 3. 放寬過載保護閘門（`getServerLoad`）
@@ -63,7 +58,7 @@
 
 - **節流與預先序列化廣播（`scheduleStatsBroadcast`）**：上線／離線／開房／排隊不再每次對全員重編 JSON，改以 `800ms` 防抖排程並對 legacy 與 compact v2 各自只做一次 `JSON.stringify`，將突發連線潮由 $O(N^2)$ 降為 $O(N)$，定時廣播間隔調為 `5000ms`。
 - **協定層低負擔心跳（RFC 6455 `ws.ping()` / `ws.on('pong')`）**：伺服器心跳預設改為 `pingIntervalMs = 12000` ms（`deadSocketTimeoutMs = 36000` ms），改發 WebSocket 協定層 `PING`，由手機與瀏覽器底層網路執行緒自動回 `PONG`，解決切背景／鎖屏 JS 凍結造成假性斷線；另將首頁閒置逾時（`1000 idle`、`idleClosed`）與對戰中異常失聯（`deadPongTimeout`）分開統計。
-- **非同步 I/O 與 `/metrics` 快取**：`appendMatchLog` 改用佇列化非同步 `fs.promises.appendFile` 避免 Pi SD 卡同步寫檔卡頓事件迴圈；`vcgencmd get_throttled` 改每 60 秒抽樣一次，`/metrics` 回應預設快取 `1000ms`。
+- **非同步 I/O**：`appendMatchLog` 改用佇列化非同步 `fs.promises.appendFile` 避免 Pi SD 卡同步寫檔卡頓事件迴圈；`vcgencmd get_throttled` 改每 60 秒抽樣一次。
 - **HTTP 安全標頭**：所有 HTTP 回應均附加 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Permissions-Policy: camera=(), microphone=(), geolocation=()` 與嚴格 `Content-Security-Policy`（`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'self'; frame-ancestors 'none'`）。
 - **隱藏檔與路徑穿越封鎖**：拒絕任何包含空位元組（`\0`）、以 `.` 開頭的路徑區段（如 `/.env`）或超出範圍的請求，回傳 `403 Forbidden`。
 - **玩家名稱淨化（`sanitizeName`）**：移除控制字元與 `<>'"`&`，裁切至最多 12 字元；空字串或預設 `PLAYER` 則自動配發 6 碼不重複英數訪客代號（如 `K7M2Q9`，且避開目前在線名稱）。

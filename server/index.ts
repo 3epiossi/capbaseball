@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -78,7 +79,21 @@ const MIME_TYPES: Record<string, string> = {
   '.ogg': 'audio/ogg',
   '.txt': 'text/plain; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.bin': 'application/octet-stream',
 };
+
+function detectTailscaleIpv4(): string {
+  const ifaces = os.networkInterfaces();
+  for (const addrs of Object.values(ifaces)) {
+    if (!addrs) continue;
+    for (const a of addrs) {
+      if (a.family !== 'IPv4' || a.internal) continue;
+      const p = a.address.split('.').map(Number);
+      if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return a.address;
+    }
+  }
+  return '127.0.0.1';
+}
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -209,6 +224,10 @@ interface Room {
 export interface ServerOptions {
   port?: number;
   staticDir?: string;
+  opsPort?: number;
+  opsHost?: string;
+  opsStaticDir?: string;
+  motionLabDir?: string;
   matchLogPath?: string;
   pitchLogPath?: string;
   sessionLogPath?: string;
@@ -409,15 +428,29 @@ export function startServer(
   opts: ServerOptions = {},
 ): Promise<{
   server: http.Server;
+  opsServer?: http.Server;
   wss: WebSocketServer;
   rooms: Map<string, Room>;
   port: number;
+  opsPort?: number;
   close: () => Promise<void>;
 }> {
   const staticDir = path.resolve(
     opts.staticDir ||
       process.env.STATIC_DIR ||
       fileURLToPath(new URL('../dist', import.meta.url)),
+  );
+  const opsStaticDir = path.resolve(
+    opts.opsStaticDir ||
+      process.env.OPS_STATIC_DIR ||
+      fileURLToPath(new URL('../dist-ops', import.meta.url)),
+  );
+  const defaultHomeMotionLab = path.join(os.homedir(), 'motion-lab');
+  const repoMotionLab = fileURLToPath(new URL('../motion-lab', import.meta.url));
+  const motionLabDir = path.resolve(
+    opts.motionLabDir ||
+      process.env.MOTION_LAB_DIR ||
+      (fs.existsSync(defaultHomeMotionLab) ? defaultHomeMotionLab : repoMotionLab),
   );
   const pingIntervalMs = opts.pingIntervalMs ?? 12_000;
   const deadSocketTimeoutMs = opts.deadSocketTimeoutMs ?? Math.max(35_000, pingIntervalMs * 3);
@@ -454,10 +487,10 @@ export function startServer(
     gz: Buffer | null;
   }
 
-  const staticCache = new Map<string, StaticCacheEntry>();
-  let staticCacheBytes = 0;
-
-  if (fs.existsSync(staticDir)) {
+  const buildStaticMap = (baseDir: string) => {
+    const map = new Map<string, StaticCacheEntry>();
+    let bytes = 0;
+    if (!fs.existsSync(baseDir)) return { map, bytes };
     const walkStatic = (dir: string) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name);
@@ -466,19 +499,17 @@ export function startServer(
           continue;
         }
         if (!entry.isFile() || entry.name.endsWith('.gz')) continue;
-        const rel = '/' + path.relative(staticDir, full).split(path.sep).join('/');
+        const rel = '/' + path.relative(baseDir, full).split(path.sep).join('/');
         const ext = path.extname(full).toLowerCase();
         const raw = fs.readFileSync(full);
         let gz: Buffer | null = null;
         try {
-          if (fs.existsSync(`${full}.gz`)) {
-            gz = fs.readFileSync(`${full}.gz`);
-          }
+          if (fs.existsSync(`${full}.gz`)) gz = fs.readFileSync(`${full}.gz`);
         } catch {
           gz = null;
         }
         const sha = crypto.createHash('sha1').update(raw).digest('hex').slice(0, 12);
-        staticCache.set(rel, {
+        map.set(rel, {
           contentType: MIME_TYPES[ext] || 'application/octet-stream',
           cacheControl: rel.startsWith('/assets/')
             ? 'public, max-age=31536000, immutable'
@@ -486,6 +517,7 @@ export function startServer(
                 rel === '/version.json' ||
                 rel === '/index.html' ||
                 rel === '/pitch-lab.html' ||
+                rel === '/field-lab.html' ||
                 rel === '/manifest.webmanifest'
               ? 'no-store, no-cache, must-revalidate'
               : 'no-cache',
@@ -493,16 +525,22 @@ export function startServer(
           raw,
           gz,
         });
-        staticCacheBytes += raw.length + (gz ? gz.length : 0);
+        bytes += raw.length + (gz ? gz.length : 0);
       }
     };
     try {
-      walkStatic(staticDir);
+      walkStatic(baseDir);
     } catch {
-      staticCache.clear();
-      staticCacheBytes = 0;
+      map.clear();
+      bytes = 0;
     }
-  }
+    return { map, bytes };
+  };
+
+  const mainStatic = buildStaticMap(staticDir);
+  const staticCache = mainStatic.map;
+  const staticCacheBytes = mainStatic.bytes;
+  const opsStaticCache = buildStaticMap(opsStaticDir).map;
 
   const eld = monitorEventLoopDelay({ resolution: 20 });
   eld.enable();
@@ -2128,33 +2166,10 @@ export function startServer(
       return;
     }
 
-    // 3epiossi.com/field-lab/ is a dedicated public entry for the field lab; trailing slash keeps ./assets relative
-    if (isGetOrHead && parsedUrl.pathname === '/field-lab') {
-      monitor.recordHttp(301, 0);
-      res.writeHead(301, { Location: `/field-lab/${parsedUrl.search}` });
-      res.end();
-      return;
-    }
-
-    // Support serving both at root "/" and subpath "/capbaseball/..." or "/field-lab/..."
+    // Support serving both at root "/" and subpath "/capbaseball/..."
     const normalizedPath = parsedUrl.pathname.startsWith('/capbaseball/')
       ? parsedUrl.pathname.slice('/capbaseball'.length)
-      : parsedUrl.pathname === '/field-lab/'
-        ? '/field-lab.html'
-        : parsedUrl.pathname.startsWith('/field-lab/')
-          ? parsedUrl.pathname.slice('/field-lab'.length)
-          : parsedUrl.pathname;
-
-    if (
-      isGetOrHead &&
-      (normalizedPath === '/monitor/' || normalizedPath === '/analytics/' || normalizedPath === '/pitch-lab/')
-    ) {
-      const target = parsedUrl.pathname.slice(0, -1) + parsedUrl.search;
-      monitor.recordHttp(301, 0);
-      res.writeHead(301, { Location: target });
-      res.end();
-      return;
-    }
+      : parsedUrl.pathname;
 
     if (isGetOrHead && normalizedPath === '/health') {
       const load = getServerLoad();
@@ -2180,128 +2195,6 @@ export function startServer(
       return;
     }
 
-    if (isGetOrHead && normalizedPath === '/metrics') {
-      if (monitorToken) {
-        const provided =
-          parsedUrl.searchParams.get('token') ||
-          String(req.headers['x-monitor-token'] || '') ||
-          String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-        if (provided !== monitorToken) {
-          const body = JSON.stringify({ error: 'unauthorized' });
-          monitor.recordHttp(401, req.method === 'HEAD' ? 0 : Buffer.byteLength(body, 'utf8'));
-          res.writeHead(401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-          res.end(req.method === 'HEAD' ? undefined : body);
-          return;
-        }
-      }
-      const nowMs = Date.now();
-      let payload = cachedMetricsPayload;
-      if (!payload || metricsCacheMs <= 0 || nowMs - cachedMetricsAt >= metricsCacheMs) {
-        payload = JSON.stringify(monitor.buildReport(buildMonitorSnapshot()));
-        cachedMetricsPayload = payload;
-        cachedMetricsAt = nowMs;
-      }
-      const bytes = req.method === 'HEAD' ? 0 : Buffer.byteLength(payload, 'utf8');
-      monitor.recordHttp(200, bytes);
-      res.writeHead(200, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': '*',
-      });
-      res.end(req.method === 'HEAD' ? undefined : payload);
-      return;
-    }
-
-    if (isGetOrHead && (normalizedPath === '/monitor' || normalizedPath === '/analytics')) {
-      const html = MONITOR_HTML.replace(
-        'src="./monitor.js"',
-        `src="./monitor.js?v=${encodeURIComponent(version ?? 'dev')}"`,
-      );
-      const bytes = req.method === 'HEAD' ? 0 : Buffer.byteLength(html, 'utf8');
-      monitor.recordHttp(200, bytes);
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store, no-cache, must-revalidate',
-      });
-      res.end(req.method === 'HEAD' ? undefined : html);
-      return;
-    }
-
-    if (isGetOrHead && (normalizedPath === '/monitor.js' || normalizedPath === '/analytics.js')) {
-      const bytes = req.method === 'HEAD' ? 0 : Buffer.byteLength(MONITOR_JS, 'utf8');
-      monitor.recordHttp(200, bytes);
-      res.writeHead(200, {
-        'Content-Type': 'application/javascript; charset=utf-8',
-        'Cache-Control': 'no-store, no-cache, must-revalidate',
-      });
-      res.end(req.method === 'HEAD' ? undefined : MONITOR_JS);
-      return;
-    }
-
-    if (isGetOrHead && normalizedPath === '/analytics.json') {
-      if (monitorToken) {
-        const provided =
-          parsedUrl.searchParams.get('token') ||
-          String(req.headers['x-monitor-token'] || '') ||
-          String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-        if (provided !== monitorToken) {
-          const body = JSON.stringify({ error: 'unauthorized' });
-          monitor.recordHttp(401, req.method === 'HEAD' ? 0 : Buffer.byteLength(body, 'utf8'));
-          res.writeHead(401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-          res.end(req.method === 'HEAD' ? undefined : body);
-          return;
-        }
-      }
-      const monReport = monitor.buildReport(buildMonitorSnapshot());
-      const nowMs = Date.now();
-      const liveMatches = Array.from(rooms.values())
-        .filter((rm) => rm.players.away && rm.turnState !== 'game_over')
-        .sort((a, b) => (b.startedAtMs ?? b.createdAt) - (a.startedAtMs ?? a.createdAt))
-        .map((rm) => ({
-          ts: new Date(rm.startedAtMs ?? rm.createdAt).toISOString(),
-          status: 'live' as const,
-          code: rm.code,
-          roomKind: rm.isMatchmaking ? ('live' as const) : ('friend' as const),
-          awayName: rm.match.away.name,
-          homeName: rm.match.home.name,
-          awayDevice: rm.players.away?.device ?? null,
-          homeDevice: rm.players.home.device ?? null,
-          awayInput: rm.players.away?.input ?? null,
-          homeInput: rm.players.home.input ?? null,
-          awayRuns: rm.match.away.totalRuns,
-          homeRuns: rm.match.home.totalRuns,
-          innings: rm.match.inning,
-          half: rm.match.half,
-          outs: rm.match.outs,
-          awayHits: rm.match.away.hits,
-          homeHits: rm.match.home.hits,
-          awayStrikeouts: rm.match.away.strikeouts,
-          homeStrikeouts: rm.match.home.strikeouts,
-          awayWalks: rm.match.away.walks,
-          homeWalks: rm.match.home.walks,
-          pitches: rm.match.stats.totalPitches,
-          durationSec: Math.max(0, Math.round((nowMs - (rm.startedAtMs ?? rm.createdAt)) / 1000)),
-          reason: 'in_progress',
-        }));
-      const report = buildAnalyticsReport(
-        getMatchLogPath(opts.matchLogPath),
-        getPitchLogPath(opts.pitchLogPath),
-        monReport.gameplay,
-        liveMatches,
-        getSessionLogPath(opts.sessionLogPath),
-      );
-      const payload = JSON.stringify(report);
-      const bytes = req.method === 'HEAD' ? 0 : Buffer.byteLength(payload, 'utf8');
-      monitor.recordHttp(200, bytes);
-      res.writeHead(200, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': '*',
-      });
-      res.end(req.method === 'HEAD' ? undefined : payload);
-      return;
-    }
-
     if (isGetOrHead && staticCache.size > 0) {
       let decodedPath: string;
       try {
@@ -2319,16 +2212,8 @@ export function startServer(
         return;
       }
 
-      const relTarget =
-        decodedPath === '/'
-          ? '/index.html'
-          : decodedPath === '/pitch-lab'
-            ? '/pitch-lab.html'
-            : decodedPath;
-      let entry = staticCache.get(relTarget);
-      if (!entry && !path.extname(decodedPath)) {
-        entry = staticCache.get('/index.html');
-      }
+      const relTarget = decodedPath === '/' ? '/index.html' : decodedPath;
+      const entry = staticCache.get(relTarget);
       if (!entry) {
         monitor.recordHttp(404, 9);
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -2372,6 +2257,210 @@ export function startServer(
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(req.method === 'HEAD' ? undefined : notFoundBody);
   });
+
+  // --- Private Tailscale-only Ops Server (monitor, analytics, pitch-lab, field-lab, motion-lab) ---
+  const envOpsPort = process.env.OPS_PORT ? Number(process.env.OPS_PORT) : undefined;
+  const resolvedOpsPort = opts.opsPort !== undefined ? opts.opsPort : envOpsPort;
+  const opsServer =
+    resolvedOpsPort !== undefined && Number.isFinite(resolvedOpsPort)
+      ? http.createServer((req, res) => {
+          const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+          const isGetOrHead = req.method === 'GET' || req.method === 'HEAD';
+          const normalizedPath = parsedUrl.pathname.startsWith('/capbaseball/')
+            ? parsedUrl.pathname.slice('/capbaseball'.length)
+            : parsedUrl.pathname;
+
+          if (
+            isGetOrHead &&
+            (normalizedPath === '/monitor/' ||
+              normalizedPath === '/analytics/' ||
+              normalizedPath === '/pitch-lab/' ||
+              normalizedPath === '/field-lab/')
+          ) {
+            res.writeHead(301, { Location: parsedUrl.pathname.slice(0, -1) + parsedUrl.search });
+            res.end();
+            return;
+          }
+
+          if (isGetOrHead && normalizedPath === '/motion-lab') {
+            res.writeHead(301, { Location: `/motion-lab/${parsedUrl.search}` });
+            res.end();
+            return;
+          }
+
+          if (isGetOrHead && normalizedPath === '/') {
+            const portalHtml = `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cap Baseball Tailscale Ops</title><style>body{margin:0;background:#0a101a;color:#e6eef9;font-family:-apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif;padding:32px 20px;max-width:680px;margin:0 auto}h1{font-size:20px;margin:0 0 16px}a{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;margin:10px 0;background:#141e2e;border:1px solid #24334a;border-radius:10px;color:#e6eef9;text-decoration:none;font-weight:700}a:hover{border-color:#60a5fa;background:#1a273b}span.sub{font-size:12px;color:#8ea1bd;font-weight:500}</style></head><body><h1>Cap Baseball 內部工具入口 (Tailscale Only)</h1><a href="./motion-lab/"><span>⚾ 3D 投打姿勢圖鑑 (Motion Lab)</span><span class="sub">/motion-lab/</span></a><a href="./pitch-lab"><span>🎯 3D 投球實驗室 (Pitch Lab)</span><span class="sub">/pitch-lab</span></a><a href="./field-lab"><span>🏟️ 場上守備實驗室 (Field Lab)</span><span class="sub">/field-lab</span></a><a href="./monitor"><span>📊 伺服器即時監控 (Monitor)</span><span class="sub">/monitor</span></a><a href="./analytics"><span>📈 對戰數據中心 (Analytics)</span><span class="sub">/analytics</span></a></body></html>`;
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end(req.method === 'HEAD' ? undefined : portalHtml);
+            return;
+          }
+
+          const checkOpsAuth = () => {
+            if (!monitorToken) return true;
+            const provided =
+              parsedUrl.searchParams.get('token') ||
+              String(req.headers['x-monitor-token'] || '') ||
+              String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+            if (provided === monitorToken) return true;
+            const body = JSON.stringify({ error: 'unauthorized' });
+            res.writeHead(401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(req.method === 'HEAD' ? undefined : body);
+            return false;
+          };
+
+          if (isGetOrHead && normalizedPath === '/metrics') {
+            if (!checkOpsAuth()) return;
+            const nowMs = Date.now();
+            let payload = cachedMetricsPayload;
+            if (!payload || metricsCacheMs <= 0 || nowMs - cachedMetricsAt >= metricsCacheMs) {
+              payload = JSON.stringify(monitor.buildReport(buildMonitorSnapshot()));
+              cachedMetricsPayload = payload;
+              cachedMetricsAt = nowMs;
+            }
+            res.writeHead(200, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'Access-Control-Allow-Origin': '*',
+            });
+            res.end(req.method === 'HEAD' ? undefined : payload);
+            return;
+          }
+
+          if (isGetOrHead && (normalizedPath === '/monitor' || normalizedPath === '/analytics')) {
+            const html = MONITOR_HTML.replace(
+              'src="./monitor.js"',
+              `src="./monitor.js?v=${encodeURIComponent(version ?? 'dev')}"`,
+            );
+            res.writeHead(200, {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store, no-cache, must-revalidate',
+              'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'",
+            });
+            res.end(req.method === 'HEAD' ? undefined : html);
+            return;
+          }
+
+          if (isGetOrHead && (normalizedPath === '/monitor.js' || normalizedPath === '/analytics.js')) {
+            res.writeHead(200, {
+              'Content-Type': 'application/javascript; charset=utf-8',
+              'Cache-Control': 'no-store, no-cache, must-revalidate',
+            });
+            res.end(req.method === 'HEAD' ? undefined : MONITOR_JS);
+            return;
+          }
+
+          if (isGetOrHead && normalizedPath === '/analytics.json') {
+            if (!checkOpsAuth()) return;
+            const monReport = monitor.buildReport(buildMonitorSnapshot());
+            const nowMs = Date.now();
+            const liveMatches = Array.from(rooms.values())
+              .filter((rm) => rm.players.away && rm.turnState !== 'game_over')
+              .sort((a, b) => (b.startedAtMs ?? b.createdAt) - (a.startedAtMs ?? a.createdAt))
+              .map((rm) => ({
+                ts: new Date(rm.startedAtMs ?? rm.createdAt).toISOString(),
+                status: 'live' as const,
+                code: rm.code,
+                roomKind: rm.isMatchmaking ? ('live' as const) : ('friend' as const),
+                awayName: rm.match.away.name,
+                homeName: rm.match.home.name,
+                awayDevice: rm.players.away?.device ?? null,
+                homeDevice: rm.players.home?.device ?? null,
+                awayInput: rm.players.away?.input ?? null,
+                homeInput: rm.players.home?.input ?? null,
+                awayRuns: rm.match.away.totalRuns,
+                homeRuns: rm.match.home.totalRuns,
+                innings: rm.match.inning,
+                half: rm.match.half,
+                outs: rm.match.outs,
+                awayHits: rm.match.away.hits,
+                homeHits: rm.match.home.hits,
+                awayStrikeouts: rm.match.away.strikeouts,
+                homeStrikeouts: rm.match.home.strikeouts,
+                awayWalks: rm.match.away.walks,
+                homeWalks: rm.match.home.walks,
+                pitches: rm.match.stats.totalPitches,
+                durationSec: Math.max(0, Math.round((nowMs - (rm.startedAtMs ?? rm.createdAt)) / 1000)),
+                reason: 'in_progress',
+              }));
+            const report = buildAnalyticsReport(
+              getMatchLogPath(opts.matchLogPath),
+              getPitchLogPath(opts.pitchLogPath),
+              monReport.gameplay,
+              liveMatches,
+              getSessionLogPath(opts.sessionLogPath),
+            );
+            const payload = JSON.stringify(report);
+            res.writeHead(200, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'Access-Control-Allow-Origin': '*',
+            });
+            res.end(req.method === 'HEAD' ? undefined : payload);
+            return;
+          }
+
+          if (isGetOrHead && normalizedPath.startsWith('/motion-lab/')) {
+            let sub = normalizedPath.slice('/motion-lab/'.length);
+            try {
+              sub = decodeURIComponent(sub);
+            } catch {
+              res.writeHead(400);
+              res.end('Bad Request');
+              return;
+            }
+            if (!sub) sub = 'index.html';
+            const full = path.resolve(motionLabDir, sub);
+            if (!full.startsWith(motionLabDir + path.sep) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
+              res.writeHead(404);
+              res.end('Not Found');
+              return;
+            }
+            const ext = path.extname(full).toLowerCase();
+            res.writeHead(200, {
+              'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+              'Cache-Control': ext === '.bin' ? 'public, max-age=86400' : 'no-cache',
+            });
+            if (req.method === 'HEAD') res.end();
+            else fs.createReadStream(full).pipe(res);
+            return;
+          }
+
+          if (isGetOrHead) {
+            let decodedPath: string;
+            try {
+              decodedPath = decodeURIComponent(normalizedPath);
+            } catch {
+              res.writeHead(400);
+              res.end('Bad Request');
+              return;
+            }
+            if (decodedPath.includes('\0') || /(^|\/)\./.test(decodedPath)) {
+              res.writeHead(403);
+              res.end('Forbidden');
+              return;
+            }
+            const relTarget =
+              decodedPath === '/pitch-lab'
+                ? '/pitch-lab.html'
+                : decodedPath === '/field-lab'
+                  ? '/field-lab.html'
+                  : decodedPath;
+            const entry = opsStaticCache.get(relTarget) ?? staticCache.get(relTarget);
+            if (entry) {
+              res.writeHead(200, {
+                'Content-Type': entry.contentType,
+                'Cache-Control': entry.cacheControl,
+                'Content-Length': entry.raw.length,
+              });
+              res.end(req.method === 'HEAD' ? undefined : entry.raw);
+              return;
+            }
+          }
+
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not Found');
+        })
+      : undefined;
 
   // --- WebSocket Server (Compact framing, 16KB maxPayload, no deflate overhead on tiny frames) ---
   const wss = new WebSocketServer({
@@ -3702,6 +3791,9 @@ export function startServer(
     await physicsPool.close();
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (opsServer) {
+      await new Promise<void>((resolve) => opsServer.close(() => resolve()));
+    }
   }
 
   // Graceful SIGTERM drain: 10-minute countdown, blocks all new online/friend matches,
@@ -3754,7 +3846,27 @@ export function startServer(
     server.listen(port, bindHost, () => {
       const addr = server.address();
       const actualPort = typeof addr === 'object' && addr ? addr.port : port;
-      resolve({ server, wss, rooms, port: actualPort, close });
+      if (!opsServer) {
+        resolve({ server, wss, rooms, port: actualPort, close });
+        return;
+      }
+      const opsHost = opts.opsHost || process.env.OPS_HOST || detectTailscaleIpv4();
+      let opsSettled = false;
+      opsServer.once('error', (err) => {
+        console.error(`[capbaseball-ops] failed to bind http://${opsHost}:${resolvedOpsPort}:`, err.message);
+        if (!opsSettled) {
+          opsSettled = true;
+          resolve({ server, wss, rooms, port: actualPort, close });
+        }
+      });
+      opsServer.listen(resolvedOpsPort, opsHost, () => {
+        if (opsSettled) return;
+        opsSettled = true;
+        const opsAddr = opsServer.address();
+        const actualOpsPort = typeof opsAddr === 'object' && opsAddr ? opsAddr.port : resolvedOpsPort;
+        console.log(`[capbaseball-ops] Tailscale-only ops listening on http://${opsHost}:${actualOpsPort}`);
+        resolve({ server, opsServer, wss, rooms, port: actualPort, opsPort: actualOpsPort, close });
+      });
     });
   });
 }

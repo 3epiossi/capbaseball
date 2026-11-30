@@ -1,11 +1,12 @@
 {
   "name": "capbaseball",
   "private": true,
-  "version": "2.8.3",
+  "version": "2.9.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build && npx esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.mjs && npx esbuild server/physicsWorker.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/physics-worker.mjs",
+    "build:ops": "CAP_OPS_BUILD=1 vite build",
     "server": "node dist-server/index.mjs",
     "preview": "vite preview",
     "test": "vitest run"
