@@ -63,6 +63,7 @@ export interface BattedCapResult {
   bounces: number;
   bouncesBeforeFence: number;
   firstLandingPos: FieldV3 | null;
+  firstLandingTimeSec?: number | null;
   stoppedPos: FieldV3;
   hitInfield: boolean;
   hitOutfield: boolean;
@@ -117,6 +118,7 @@ export function simulateBattedCap(params: BattedCapParams): BattedCapResult {
   let bounces = 0;
   let bouncesBeforeFence = 0;
   let firstLandingPos: FieldV3 | null = null;
+  let firstLandingTimeSec: number | null = null;
   let hitInfield = false;
   let hitOutfield = false;
   let hitFence = false;
@@ -228,6 +230,7 @@ export function simulateBattedCap(params: BattedCapParams): BattedCapResult {
       y = CAP_RADIUS;
       if (firstLandingPos === null) {
         firstLandingPos = [x, 0, z];
+        firstLandingTimeSec = t;
       }
       if (isInfield(x, z)) hitInfield = true;
       else if (isOutfield(x, z)) hitOutfield = true;
@@ -273,6 +276,7 @@ export function simulateBattedCap(params: BattedCapParams): BattedCapResult {
     bounces,
     bouncesBeforeFence,
     firstLandingPos,
+    firstLandingTimeSec,
     stoppedPos: [x, y, z],
     hitInfield,
     hitOutfield,

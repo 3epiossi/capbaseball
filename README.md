@@ -4,7 +4,7 @@
 
 - **Fork 來源（Upstream）**：https://github.com/koshien2015/cap-flight-sim （感謝原作者開源之 6-DOF 瓶蓋飛翔物理模擬核心）
 - **正式上線網址**：https://3epiossi.com/capbaseball
-- **目前里程碑**：`v2.9.0`（語意化三段式版本號）
+- **目前里程碑**：`v2.9.1`（語意化三段式版本號）
 - **支援語系**：自動偵測繁體中文（`zh-TW`）、日本語（`ja`）與英文（`en`）
 
 ---
@@ -304,3 +304,7 @@ PORT=8788 HOST=127.0.0.1 npm run server
   - **角色精靈圖與高飛接殺特效**：[src/render/sprites.ts](src/render/sprites.ts) 新增 `#99`（固定左打、站位靠近好球帶）與 `#18`（固定右打）獨立精靈圖並移除手動左右打切換；[public/sprites/fx_fielding.atlas.json](public/sprites/fx_fielding.atlas.json) 修正毫秒單位讓白色接球爆裂光環正常播放並透過 `getFlyCatchHandPos()` 精準對齊舉高雙手座標；高飛接殺強制鎖定於空中收球絕不落地或彈地；移除投手接滾地後拉弓丟球格與右打者揮棒尾段突兀站正格；新增停球／界外球最近守備員衝刺撿球（測試擴充至 **67/67** 通過）。
 - **v2.9.0 精簡公開產物與移除對外非遊戲端點（2026-12-01）**：
   - [vite.config.ts](vite.config.ts)、[server/index.ts](server/index.ts) 與 `sw.js` 僅保留主遊戲入口（`/`、`/index.html`、`/health`、`/ws`），移除所有非遊戲靜態頁與公開端點（對外一律回傳 `404`）。
+- **v2.9.1 修正外野落地發出綠圈卻誤判出局的邊界漏洞（2026-12-01）**：
+  - [src/physics/batted.ts](src/physics/batted.ts) 與 [src/physics/contact.ts](src/physics/contact.ts)：記錄精確首次觸地時刻 `firstLandingTimeSec`，使 `simulateDeterministicCatch` 於任何物理落地之後立即中止，杜絕跨幀彈起時誤判為空中接殺。
+  - [src/rules/judge.ts](src/rules/judge.ts)：將「已觸及外野地板（`sim.hitOutfield`）→ `1B`」優先於 `isInfield(sim.stoppedPos)` 檢查，避免觸及外野後滾回內野被誤判出局（依規則 5.07 A1）。
+  - [src/main.ts](src/main.ts)（`getFieldingRing`）與 [src/fieldLab.ts](src/fieldLab.ts)：改用 `isOutfield()` 嚴格判定外野安打綠圈，避免界外落地誤亮綠圈。

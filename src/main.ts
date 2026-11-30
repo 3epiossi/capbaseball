@@ -84,6 +84,7 @@ import {
   FENCE_HEIGHT,
   isFair,
   isInfield,
+  isOutfield,
   PASS_LINE_Z,
   PLATE_WIDTH,
 } from './rules/field';
@@ -1263,8 +1264,8 @@ function getFieldingRing(): { pos: FieldV3; handled: boolean } | null {
   if (picked && ringEndAtMs === 0) ringEndAtMs = performance.now() + 600;
   if (ringEndAtMs !== 0 && performance.now() > ringEndAtMs) return null;
   if (!picked) ringLastPos = stoppedRetrieve.active ? stoppedRetrieve.target : capPos;
-  // Rule 5.07 A1: touching outfield floor makes it a hit, so the ring turns green for good.
-  if (capPos[1] <= 0.12 && !isInfield(ringLastPos[0], ringLastPos[2])) ringOutfield = true;
+  // Rule 5.07 A1: touching fair outfield floor makes it a hit, so the ring turns green for good.
+  if (capPos[1] <= 0.12 && isOutfield(ringLastPos[0], ringLastPos[2])) ringOutfield = true;
   const handled = battedIsOut() && !ringOutfield;
   return { pos: [ringLastPos[0], 0.015, ringLastPos[2]], handled };
 }

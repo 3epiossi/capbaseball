@@ -301,6 +301,28 @@ describe('2025-02 Cap Baseball Rules Engine', () => {
       expect(Math.hypot(f.pos[0], f.pos[2])).toBeLessThanOrEqual(FENCE_DIST - 0.55 + 1e-6);
     }
 
+    // 6. Ball that touches fair outfield floor is 1B (never OUT even if stoppedPos rolls back to infield)
+    //    and cannot be caught in the air after firstLandingTimeSec
+    const bounceOutfieldResult: BattedCapResult = {
+      ...centerFly,
+      bounces: 2,
+      bouncesBeforeFence: 2,
+      hitOutfield: true,
+      hitFence: false,
+      overFence: false,
+      crossedFenceExtension: false,
+      firstLandingPos: [0, 0, -10.2],
+      firstLandingTimeSec: 0.9,
+      stoppedPos: [0, 0.02, -7.8], // inside infield polygon
+    };
+    expect(judgeBattedCap(bounceOutfieldResult, { caughtInAir: false })).toBe('1B');
+    const postBounceCatch = simulateDeterministicCatch(
+      { ...reachableFly, firstLandingTimeSec: 0.01 },
+      fielders,
+      { exitSpeedMs: 13.0, launchAngleDeg: 28, seed: 1 },
+    );
+    expect(postBounceCatch.caught).toBe(false);
+
     // 5. Reachable high fly balls have low deterministic bobble/drop rate (4%..12%) across seeds
     let caughtCount = 0;
     let bobbledCount = 0;

@@ -15,7 +15,7 @@ import {
 import { GameCamera } from './render/camera';
 import { buildFenceDepthItems, drawGymBackground, type PassLineState } from './render/gymScene';
 import { createTranslator } from './i18n/index';
-import { PASS_LINE_Z, isInfield } from './rules/field';
+import { PASS_LINE_Z, isOutfield } from './rules/field';
 import { judgeBattedCap } from './rules/judge';
 import {
   drawWorldEntities,
@@ -880,7 +880,7 @@ function labFieldingRing(): { pos: FieldV3; handled: boolean } | null {
   if (stoppedPickupDone && labRingEndAtMs === 0) labRingEndAtMs = performance.now() + 600;
   if (labRingEndAtMs !== 0 && performance.now() > labRingEndAtMs) return null;
   if (!stoppedPickupDone) labRingLastPos = stoppedRetrieveActive ? stoppedTarget : capPos;
-  if (capPos[1] <= 0.12 && !isInfield(labRingLastPos[0], labRingLastPos[2])) labRingOutfield = true;
+  if (capPos[1] <= 0.12 && isOutfield(labRingLastPos[0], labRingLastPos[2])) labRingOutfield = true;
   const handled = labIsOut() && !labRingOutfield;
   return { pos: [labRingLastPos[0], 0.015, labRingLastPos[2]], handled };
 }

@@ -321,7 +321,10 @@ export function simulateDeterministicCatch(
     prevT = frame.t;
 
     const capPos = frame.pos;
-    if (frame.t > 0.08 && capPos[1] <= 0.03) {
+    if (
+      (batted.firstLandingTimeSec != null && frame.t >= batted.firstLandingTimeSec - 1e-4) ||
+      (frame.t > 0.08 && capPos[1] <= 0.03)
+    ) {
       bounced = true;
     }
     if (bounced) {

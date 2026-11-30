@@ -192,13 +192,18 @@ export function judgeBattedCap(
     return '2B';
   }
 
-  // Fair ball that stops in the infield -> OUT (5.06 C1)
+  // Fair ball that touches outfield floor -> 1B (5.07 A1), even if a spin/wall bounce rolls back toward infield
+  if (sim.hitOutfield) {
+    return '1B';
+  }
+
+  // Fair ball that stops in the infield without ever touching outfield floor -> OUT (5.06 C1)
   if (isInfield(sim.stoppedPos[0], sim.stoppedPos[2])) {
     return 'OUT';
   }
 
-  // Fair ball that touches outfield floor -> 1B (5.07 A1)
-  if (sim.hitOutfield || landedFair || stoppedFair) {
+  // Remaining fair balls -> 1B (5.07 A1)
+  if (landedFair || stoppedFair) {
     return '1B';
   }
 
