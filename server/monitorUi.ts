@@ -569,7 +569,7 @@ export const MONITOR_JS = `(() => {
     in_progress: '對戰進行中',
   };
 
-  const DC_NAMES = { network_lost: '網路中斷', page_left: '離開頁面', client_closed: '主動關閉', dead_pong: '無回應', unknown: '未知' };
+  const DC_NAMES = { network_lost: '網路中斷／切出程式', page_left: '離開頁面', client_closed: '主動關閉', dead_pong: '無回應', unknown: '未知' };
   const dcName = (k) => DC_NAMES[k] || (k.startsWith('code_') ? '關閉碼 ' + k.slice(5) : k);
 
   const DEVICE_BADGE = {

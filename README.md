@@ -289,7 +289,7 @@ PORT=8788 HOST=127.0.0.1 npm run server
   - **左右打者換手等結果動畫結束**：[src/main.ts](src/main.ts) 的 `isActivePlayMotion()` 原本不含 `result` 階段，線上對戰時結果一到就會在動畫中換成下一位打者的慣用手；現在 `result`、捕手回傳、停球撿拾與接殺鏡頭停留期間都視為動畫進行中，換手與半局、局數顯示都等回到 `idle` 的下一打席才更新。
   - **暴投／捕逸不死三振拉遠時打者不再消失**：移除鏡頭拉遠期間將打者淡出為透明的處理（[src/main.ts](src/main.ts)），打者全程保留在畫面上。
   - **守備員界外不再穿過全壘打牆延伸線**：[src/physics/contact.ts](src/physics/contact.ts) 的 `clampDefenderToGym` 原本只限制界內 12.45 m 弧線，界外區可跑到場館牆；現在界外區也限制在垂直於邊線的延伸線內；實際跑位的 [src/ai/cpu.ts](src/ai/cpu.ts) `clampFielderInsideFence` 同步加上同樣限制，且撿球守備員的目標點也套用，球落在牆外時守備員停在牆邊伸手撿球（實測最遠 12.45 m，修正前 13.23 m）。
-  - **斷線判負原因記錄**：[server/index.ts](server/index.ts) 依 WebSocket 關閉碼與伺服器端主動關閉分為 `network_lost`（無關閉訊號）、`page_left`（關頁或換頁）、`client_closed`、`dead_pong`（心跳逾時）與 `code_<n>`，因同一人重連而被取代的舊連線不計；寬限期結束判負時，`match_over` 訊息帶上 `disconnectCause`（[src/net/protocol.ts](src/net/protocol.ts) 壓縮欄位 `dc`），線上對戰與好友對戰的勝方（含觀戰者）會在結算畫面看到「對手斷線獲勝（網路中斷／離開頁面／關閉遊戲／無回應）」，其他關閉碼顯示「連線中斷」，原因未知時只顯示原文。
+  - **斷線判負原因記錄**：[server/index.ts](server/index.ts) 依 WebSocket 關閉碼與伺服器端主動關閉分為 `network_lost`（無關閉訊號）、`page_left`（關頁或換頁）、`client_closed`、`dead_pong`（心跳逾時）與 `code_<n>`，因同一人重連而被取代的舊連線不計；寬限期結束判負時，`match_over` 訊息帶上 `disconnectCause`（[src/net/protocol.ts](src/net/protocol.ts) 壓縮欄位 `dc`），線上對戰與好友對戰的勝方（含觀戰者）會在結算畫面看到「對手斷線獲勝（網路中斷／切出程式／離開頁面／關閉遊戲／無回應）」，其他關閉碼顯示「連線中斷」，原因未知時只顯示原文。
   - **球落地接近守備員時顯示紅綠圈**：[src/main.ts](src/main.ts) 的 `getFieldingRing()` 在球已落地、貼地滾動且 3.2 m 內有守備員時，於球的位置畫出圈圈（[src/render/sprites.ts](src/render/sprites.ts) 繪製），一路跟到球被接住、擋下或撿起；紅色代表守備員處理得到（接殺、擋下），綠色代表處理不到（失誤漏接、球滾遠需追撿），與原本彈地瞬間的內野紅、外野綠漣漪並存。
   - **暴投／捕逸／不死三振字卡延後**：[src/main.ts](src/main.ts) 的 `enqueueWildPlayBanner` 在字卡前先插入 0.9 秒停頓，讓捕手擋球、漏球與鏡頭拉遠先播一下再顯示字卡（ABS 改判後的重播不加停頓）。
   - **紀錄檔修剪週期最佳化**：`trimJsonlFileIfNeeded` 改為超過上限 1.2 倍才修剪並剪回上限，約每 5000 球才重寫一次。
@@ -308,3 +308,4 @@ PORT=8788 HOST=127.0.0.1 npm run server
   - [src/physics/batted.ts](src/physics/batted.ts) 與 [src/physics/contact.ts](src/physics/contact.ts)：記錄精確首次觸地時刻 `firstLandingTimeSec`，使 `simulateDeterministicCatch` 於任何物理落地之後立即中止，杜絕跨幀彈起時誤判為空中接殺。
   - [src/rules/judge.ts](src/rules/judge.ts)：將「已觸及外野地板（`sim.hitOutfield`）→ `1B`」優先於 `isInfield(sim.stoppedPos)` 檢查，避免觸及外野後滾回內野被誤判出局（依規則 5.07 A1）。
   - [src/main.ts](src/main.ts)（`getFieldingRing`）與 [src/fieldLab.ts](src/fieldLab.ts)：改用 `isOutfield()` 嚴格判定外野安打綠圈，避免界外落地誤亮綠圈。
+  - **斷線原因 `network_lost` 文案調整**：[server/monitorUi.ts](server/monitorUi.ts) 與 [src/i18n/index.ts](src/i18n/index.ts) 將 `code 1006` 顯示文案改為「網路中斷／切出程式」（英：`Network lost / left app`、日：`通信切断／アプリ終了`），更準確反映行動裝置滑掉／鎖屏／切出 App 時未送出 WebSocket close frame 的情況。
